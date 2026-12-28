@@ -208,6 +208,7 @@ end
 
 local function CreateLobby()
 	lobby = CreateFrame("Frame", nil, window)
+	lobby:Hide()
 	lobby:SetAllPoints(window.content)
 
 	lobby.title = MakeText(lobby, "GameFontNormalLarge")
@@ -254,6 +255,17 @@ local function CreateLobby()
 	end
 	name:SetScript("OnEnterPressed", InviteNamed)
 	name:SetScript("OnEscapePressed", name.ClearFocus)
+	name:SetScript("OnEnter", function(self)
+		ShowTooltip(self, "Full name", "First name and surname. They don't need the addon: without it, they play by whisper.")
+	end)
+	name:SetScript("OnLeave", HideTooltip)
+	-- Start with whoever is targeted.
+	lobby:SetScript("OnShow", function()
+		local isPlayer = UnitIsPlayer("target")
+		if name:GetText() == "" and not issecretvalue(isPlayer) and isPlayer and not UnitIsUnit("target", "player") then
+			name:SetText(Net.UnitFullName("target") or "")
+		end
+	end)
 	local byName = MakeButton(tools, "Invite player", 104, InviteNamed)
 	byName:SetPoint("TOPRIGHT", -4, -34)
 
@@ -278,6 +290,8 @@ local function RefreshLobby(session)
 				text = text .. "  (host)"
 			elseif player.away then
 				text = text .. "  (offline)"
+			elseif player.route == "TEXT" then
+				text = text .. "  (by whisper)"
 			end
 			row.name:SetText(text)
 			row.name:SetTextColor(unpack(i == session.me and GOLD or WHITE))

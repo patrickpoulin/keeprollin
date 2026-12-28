@@ -1,7 +1,7 @@
 -- Start-up, events and slash commands.
 local addonName, ns = ...
 
-local Net, Session, UI = ns.Net, ns.Session, ns.UI
+local Net, Whisper, Session, UI = ns.Net, ns.Whisper, ns.Session, ns.UI
 
 local function LoadSavedVariables()
 	KeepRollinDB = KeepRollinDB or {}
@@ -18,9 +18,15 @@ events:RegisterEvent("ADDON_LOADED")
 events:RegisterEvent("PLAYER_LOGIN")
 events:RegisterEvent("PLAYER_LOGOUT")
 events:RegisterEvent("CHAT_MSG_ADDON")
+events:RegisterEvent("CHAT_MSG_WHISPER")
+events:RegisterEvent("CHAT_MSG_SYSTEM")
 events:SetScript("OnEvent", function(_, event, ...)
 	if event == "CHAT_MSG_ADDON" then
 		Net.OnEvent(...)
+	elseif event == "CHAT_MSG_WHISPER" then
+		Whisper.OnWhisper(...)
+	elseif event == "CHAT_MSG_SYSTEM" then
+		Whisper.OnSystemMessage(...)
 	elseif event == "ADDON_LOADED" and ... == addonName then
 		LoadSavedVariables()
 	elseif event == "PLAYER_LOGIN" then

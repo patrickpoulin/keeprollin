@@ -404,6 +404,223 @@ test("players who share a first name are told apart", function()
 end)
 
 ---------------------------------------------------------------------------
+-- Playing by whisper, without the addon
+---------------------------------------------------------------------------
+
+local function LastWhisper(person) return person.got[#person.got] or "" end
+
+local function Heard(person, text)
+	for _, whisper in ipairs(person.got) do
+		if whisper:find(text, 1, true) then return true end
+	end
+	return false
+end
+
+local function expect(person, text)
+	if not Heard(person, text) then
+		error(("%s never heard %q. Heard:\n%s"):format(person.name, text, table.concat(person.got, "\n")), 2)
+	end
+end
+
+-- Ann hosts, and Gus has no addon.
+local function InviteGuest(server, options)
+	local ann = server:AddClient("Ann Rivers", options)
+	local gus = server:AddPerson("Gus Stone")
+	ann:Slash()
+	ann:Press("Play with others")
+	equal(ann.session.Invite("WHISPER", "gus stone"), nil, "invite")
+	-- The fake server is stricter about capitals than the real one.
+	server.people["gus stone"] = gus
+	server:Advance(6)
+	return ann, gus
+end
+
+local function StartWithGuest(server, options)
+	local ann, gus = InviteGuest(server, options)
+	gus.Say(ann, "Yes!")
+	server:Advance(2)
+	equal(#State(ann).roster, 2, "players")
+	ann:Press("Start game")
+	return ann, gus
+end
+
+-- Moves on until it is Gus's turn with dice on the table.
+local function UntilGuestTurn(server, ann)
+	for _ = 1, 20 do
+		if ann.session.CanAct() then PlayTurn(server, ann) end
+		server:Advance(4)
+		local game = State(ann).game
+		if game.turn == 2 and game.rolls > 0 then return game end
+	end
+	error("Gus never got a turn")
+end
+
+test("a guest without the addon plays a whole game by whisper", function()
+	local server = FakeWoW.NewServer()
+	local ann, gus = StartWithGuest(server)
+	for _ = 1, 400 do
+		local session = State(ann)
+		if session.phase == "over" then break end
+		if ann.session.CanAct() then PlayTurn(server, ann) end
+		server:Advance(4)
+		if session.phase == "play" and session.game.turn == 2 and session.game.rolls > 0 then
+			-- Follow the messages alone: use the KEEP example, then the first box offered.
+			local last = LastWhisper(gus)
+			local keep, box = last:match("KEEP ([%d ]+%d)"), last:match(": ([A-Z ]+) %d")
+			if keep and math.random() < 0.6 then
+				gus.Say(ann, "keep " .. keep)
+			else
+				gus.Say(ann, box and box:lower() or "keep " .. assert(keep, last))
+			end
+			server:Advance(3)
+		end
+	end
+	equal(State(ann).phase, "over", "phase")
+	expect(gus, "Game over!")
+	assert(Rules.IsCardFull(State(ann).game.cards[2]), "Gus's card is full")
+	gus.got = {}
+	ann:Press("Play again")
+	server:Advance(2)
+	expect(gus, "you're in")
+end)
+
+test("guests and addon players can share a game", function()
+	local server = FakeWoW.NewServer()
+	local ann, gus = InviteGuest(server, { group = "party" })
+	local bob = server:AddClient("Bob Rivers", { group = "party" })
+	gus.Say(ann, "sure")
+	ann:Press("Invite my group")
+	server:Advance(1)
+	bob:Press("Join")
+	server:Advance(3)
+	ann:Press("Start game")
+	for _ = 1, 400 do
+		if State(ann).phase == "over" then break end
+		for _, client in ipairs({ ann, bob }) do
+			if client.session.CanAct() then PlayTurn(server, client) end
+		end
+		server:Advance(4)
+		local game = State(ann).game
+		if not game.over and game.turn == 2 and game.rolls > 0 then
+			local box = Rules.Categories[next(Game.Options(game, 2))].name
+			gus.Say(ann, box)
+			gus.Say(ann, box) -- again, in case it asked about a 0
+		end
+	end
+	equal(State(ann).phase, "over", "phase")
+	SameGame({ ann, bob })
+end)
+
+test("a player with the addon gets no written invite", function()
+	local server = FakeWoW.NewServer()
+	local ann = server:AddClient("Ann Rivers")
+	local bob = server:AddClient("Bob Rivers")
+	local whispers, chat = 0, server.Chat
+	server.Chat = function(...) whispers = whispers + 1 return chat(...) end
+	ann.session.Host()
+	ann.session.Invite("WHISPER", "Bob Rivers")
+	server:Advance(10)
+	equal(whispers, 0, "whispers")
+	assert(next(bob.session.invites), "Bob has the invite")
+end)
+
+test("guests can keep dice, check boxes and are warned about zeros", function()
+	local server = FakeWoW.NewServer()
+	local ann, gus = StartWithGuest(server)
+	local game = UntilGuestTurn(server, ann)
+	game.dice = { 4, 4, 2, 6, 4 }
+	gus.got = {}
+	gus.Say(ann, "lol nice, 3 more minutes ok?")
+	gus.Say(ann, "yes")
+	server:Advance(2)
+	equal(#gus.got, 0, "replies to chatting")
+	gus.Say(ann, "keep 5 5")
+	gus.Say(ann, "keep")
+	gus.Say(ann, "44264")
+	gus.Say(ann, "Large straight")
+	server:Advance(4)
+	expect(gus, "You have [4] [4] [2] [6] [4]. Reply like this: KEEP 4 4 4")
+	expect(gus, "To keep all five")
+	expect(gus, "LARGE STRAIGHT would score 0")
+	equal(game.rolls, 1, "rolls")
+	gus.Say(ann, "Keep 4, 4 & 4")
+	equal(game.rolls, 2, "rolls after keeping")
+	equal(game.kept[1] and game.kept[2] and game.kept[5] and not game.kept[3], true, "kept dice")
+	gus.Say(ann, "4 of a kind")
+	gus.Say(ann, "card")
+	server:Advance(5)
+	expect(gus, "Total: ")
+end)
+
+test("guests can say no, quit, or be removed", function()
+	local server = FakeWoW.NewServer()
+	local ann, gus = InviteGuest(server)
+	gus.Say(ann, "no thanks")
+	server:Advance(1)
+	equal(#State(ann).roster, 1, "players")
+	ann.session.Invite("WHISPER", "Gus Stone")
+	server:Advance(6)
+	gus.Say(ann, "y")
+	ann:Press("Remove")
+	server:Advance(3)
+	expect(gus, "took you out")
+	ann.session.Invite("WHISPER", "Gus Stone")
+	server:Advance(6)
+	gus.Say(ann, "y")
+	ann:Press("Start game")
+	UntilGuestTurn(server, ann)
+	gus.Say(ann, "quit")
+	equal(State(ann).game.gone[2], true, "left")
+	equal(ann.session.IsMyTurn(), true, "turn comes back")
+end)
+
+test("a yes to a closed game gets an answer", function()
+	local server = FakeWoW.NewServer()
+	local ann, gus = InviteGuest(server)
+	ann.session.Leave()
+	gus.Say(ann, "yes")
+	server:Advance(1)
+	expect(gus, "that game has closed")
+end)
+
+test("a guest's turn survives a fight, a reload and going offline", function()
+	local server = FakeWoW.NewServer()
+	local ann, gus = StartWithGuest(server)
+	UntilGuestTurn(server, ann)
+	server:Advance(3)
+	ann.lockdown = true
+	server:Advance(5)
+	gus.Say(ann, "roll")
+	ann.lockdown, gus.got = nil, {}
+	server:Advance(4)
+	expect(gus, "Here's your roll again")
+	gus.got = {}
+	ann:Logout()
+	ann:Login()
+	server:Advance(6)
+	expect(gus, "Roll 1 of 3")
+	gus.online = false
+	gus.Say(ann, "roll")
+	server:Advance(3)
+	equal(State(ann).roster[2].away, true, "away")
+	gus.online, gus.got = true, {}
+	gus.Say(ann, "back, sorry!")
+	server:Advance(3)
+	expect(gus, "Roll 2 of 3")
+end)
+
+test("the lobby starts with the targeted player's name", function()
+	local server = FakeWoW.NewServer()
+	local ann = server:AddClient("Ann Rivers", { target = "Gus Stone" })
+	local gus = server:AddPerson("Gus Stone")
+	ann:Slash()
+	ann:Press("Play with others")
+	ann:Press("Invite player")
+	server:Advance(6)
+	expect(gus, "Reply YES to join")
+end)
+
+---------------------------------------------------------------------------
 
 math.randomseed(os.time())
 for _, case in ipairs(tests) do
