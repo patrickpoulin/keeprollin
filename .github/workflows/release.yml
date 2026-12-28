@@ -1,0 +1,55 @@
+name: Release
+
+# When the "## Version" in KeepRollin/KeepRollin.toc changes to a version that
+# has no release yet, build KeepRollin-v<version>-forever.zip and publish a
+# GitHub release for it. WowUp installs from that release asset. Only pushes to
+# main release; feature branches don't. Can also be run by hand.
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "KeepRollin/**"
+      - ".github/workflows/release.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read version
+        id: version
+        run: |
+          version=$(sed -n 's/^## Version: *//p' KeepRollin/KeepRollin.toc | tr -d '\r')
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+          if gh release view "v$version" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Run tests
+        if: steps.version.outputs.exists != 'true'
+        run: |
+          sudo apt-get update && sudo apt-get install -y lua5.1
+          lua5.1 tests/run.lua
+
+      - name: Build zip
+        if: steps.version.outputs.exists != 'true'
+        run: |
+          mkdir -p dist
+          zip -r "dist/KeepRollin-${{ steps.version.outputs.tag }}-forever.zip" KeepRollin
+
+      - name: Publish release
+        if: steps.version.outputs.exists != 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          files: dist/*.zip
+          generate_release_notes: true

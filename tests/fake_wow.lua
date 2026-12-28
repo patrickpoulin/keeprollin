@@ -216,8 +216,7 @@ function Client:Login()
 	env.InCombatLockdown = function() return client.combat or false end
 	env.GetTime = function() return server.now end
 	env.GetServerTime = function() return math.floor(server.now) end
-	env.GetNormalizedRealmName = function() return client.name:match("%-(.+)$") end
-	env.UnitFullName = function() return client.name:match("^(.-)%-(.+)$") end
+	env.UnitNameUnmodified = function() return client.name:match("^(%S+) (%S+)$") end
 	env.IsInGroup = function(category) return not category and client.group ~= nil end
 	env.IsInRaid = function() return false end
 	env.IsInGuild = function() return client.guild ~= nil end

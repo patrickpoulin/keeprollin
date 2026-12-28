@@ -70,9 +70,20 @@ local function FindPlayer(session, name)
 	end
 end
 
+-- A first name, or the full name when two players share a first name.
 function Session.PlayerName(index)
-	local player = Session.current.roster[index]
-	return player and Net.ShortName(player.name) or "?"
+	local roster = Session.current.roster
+	if not roster[index] then
+		return "?"
+	end
+	local name = roster[index].name
+	local first = Net.FirstName(name)
+	for i, player in ipairs(roster) do
+		if i ~= index and Net.FirstName(player.name) == first then
+			return name
+		end
+	end
+	return first
 end
 
 function Session.IsMyTurn()
@@ -208,10 +219,10 @@ function Session.Invite(route, target)
 	elseif route == "GUILD" and not IsInGuild() then
 		return "You aren't in a guild."
 	elseif route == "WHISPER" then
-		target = Net.FullName(target and strtrim(target))
+		target = Net.CleanName(target)
 		if not target then
-			return "Enter a character name."
-		elseif target == Net.Me() then
+			return "Enter the player's full name, with the surname."
+		elseif target:lower() == (Net.Me() or ""):lower() then
 			return "That's you."
 		end
 		-- An invite is a fresh start for somebody dropped earlier.
@@ -477,7 +488,7 @@ function clientHandlers.P(session, rest)
 	end
 	local index = first
 	for name in names:gmatch("[^,]+") do
-		incoming.names[index] = Net.FullName(name)
+		incoming.names[index] = Net.CleanName(name)
 		index = index + 1
 	end
 	local roster = {}
@@ -633,7 +644,7 @@ function Session.OnSendFailed(item, reason)
 		if index then
 			session.roster[index].away = true
 		elseif reason == "offline" then
-			Changed("notice", Net.ShortName(item.target) .. " is offline or doesn't exist.")
+			Changed("notice", item.target .. " is offline or doesn't exist. Check the full name.")
 		end
 	end
 	Changed("status")

@@ -206,7 +206,7 @@ local function InviteGroup(client) client:Press("Invite my group") end
 
 test("a solo game plays to the end by clicking", function()
 	local server = FakeWoW.NewServer()
-	local client = server:AddClient("Ann-Stormrage")
+	local client = server:AddClient("Ann Rivers")
 	client:Slash()
 	client:Press("Play solo")
 	for _ = 1, 13 do
@@ -235,7 +235,7 @@ end)
 
 test("a solo game survives a reload", function()
 	local server = FakeWoW.NewServer()
-	local client = server:AddClient("Ann-Stormrage")
+	local client = server:AddClient("Ann Rivers")
 	client.session.StartSolo()
 	client.session.Roll()
 	client.session.ToggleKept(2)
@@ -249,7 +249,7 @@ end)
 test("a six player party game stays in sync, then a rematch", function()
 	local server = FakeWoW.NewServer()
 	local clients = Party(server, {
-		"Ann-Stormrage", "Bob-Stormrage", "Cat-Illidan", "Dan-Illidan", "Eve-Area52", "Fay-Area52",
+		"Ann Rivers", "Bob Rivers", "Cat Rivers", "Dan Rivers", "Eve Rivers", "Fay Rivers",
 	}, { group = "raid" })
 	StartGame(server, clients, InviteGroup)
 	for _, client in ipairs(clients) do
@@ -274,11 +274,11 @@ end)
 
 test("guild and whisper invites play over whispers", function()
 	local server = FakeWoW.NewServer()
-	local clients = Party(server, { "Ann-Stormrage", "Bob-Stormrage" }, { guild = "g" })
-	clients[3] = server:AddClient("Zoe-Stormrage")
+	local clients = Party(server, { "Ann Rivers", "Bob Rivers" }, { guild = "g" })
+	clients[3] = server:AddClient("Zoe Rivers")
 	StartGame(server, clients, function(host)
 		host:Press("Invite my guild")
-		equal(host.session.Invite("WHISPER", " Zoe "), nil, "invite by short name")
+		equal(host.session.Invite("WHISPER", " Zoe  Rivers "), nil, "invite by full name")
 	end)
 	PlayToEnd(server, clients)
 	SameGame(clients)
@@ -287,7 +287,7 @@ end)
 test("lost messages are recovered", function()
 	math.randomseed(7)
 	local server = FakeWoW.NewServer()
-	local clients = Party(server, { "Ann-Stormrage", "Bob-Stormrage", "Cat-Illidan" })
+	local clients = Party(server, { "Ann Rivers", "Bob Rivers", "Cat Rivers" })
 	StartGame(server, clients, InviteGroup)
 	server.drop = function() return math.random() < 0.25 end
 	PlayToEnd(server, clients)
@@ -297,7 +297,7 @@ end)
 
 test("the game waits out a messaging lockdown", function()
 	local server = FakeWoW.NewServer()
-	local clients = Party(server, { "Ann-Stormrage", "Bob-Stormrage" })
+	local clients = Party(server, { "Ann Rivers", "Bob Rivers" })
 	StartGame(server, clients, InviteGroup)
 	for _, client in ipairs(clients) do client.lockdown = true end
 	for _, client in ipairs(clients) do client.session.Roll() end
@@ -312,7 +312,7 @@ end)
 
 test("host and player can both reload mid-game", function()
 	local server = FakeWoW.NewServer()
-	local clients = Party(server, { "Ann-Stormrage", "Bob-Stormrage" })
+	local clients = Party(server, { "Ann Rivers", "Bob Rivers" })
 	StartGame(server, clients, InviteGroup)
 	for _, client in ipairs(clients) do PlayTurn(server, client) end
 	for _, client in ipairs(clients) do
@@ -328,7 +328,7 @@ end)
 
 test("players can leave or be removed", function()
 	local server = FakeWoW.NewServer()
-	local clients = Party(server, { "Ann-Stormrage", "Bob-Stormrage", "Cat-Illidan" })
+	local clients = Party(server, { "Ann Rivers", "Bob Rivers", "Cat Rivers" })
 	StartGame(server, clients, InviteGroup)
 	clients[2].session.Leave()
 	server:Advance(2)
@@ -343,7 +343,7 @@ end)
 
 test("the host ending the game tells everyone", function()
 	local server = FakeWoW.NewServer()
-	local clients = Party(server, { "Ann-Stormrage", "Bob-Stormrage" })
+	local clients = Party(server, { "Ann Rivers", "Bob Rivers" })
 	StartGame(server, clients, InviteGroup)
 	clients[1].session.Leave()
 	server:Advance(2)
@@ -352,7 +352,7 @@ end)
 
 test("the game carries on by whisper when the group breaks up", function()
 	local server = FakeWoW.NewServer()
-	local clients = Party(server, { "Ann-Stormrage", "Bob-Stormrage" })
+	local clients = Party(server, { "Ann Rivers", "Bob Rivers" })
 	StartGame(server, clients, InviteGroup)
 	for _, client in ipairs(clients) do client.group = nil end
 	PlayToEnd(server, clients)
@@ -361,15 +361,15 @@ end)
 
 test("late, uninvited and out of turn messages do nothing", function()
 	local server = FakeWoW.NewServer()
-	local clients = Party(server, { "Ann-Stormrage", "Bob-Stormrage" })
+	local clients = Party(server, { "Ann Rivers", "Bob Rivers" })
 	StartGame(server, clients, InviteGroup)
-	local mallory = server:AddClient("Mal-Stormrage")
+	local mallory = server:AddClient("Mal Rivers")
 	local id, before = State(clients[1]).id, Game.Pack(State(clients[1]).game)
 	local waiting = clients[1].session.IsMyTurn() and clients[2] or clients[1]
 	waiting.session.Roll()
 	for _, text in ipairs({
-		"1:A:" .. id .. ":1:R:00000", "1:J:" .. id .. ":Ann-Stormrage", "1:X:" .. id .. ":ended", "1:L:" .. id,
-		"1:S:" .. id .. ":99:1:" .. before, "1:P:" .. id .. ":9:1:1:Mal-Stormrage", "junk", "1:S:" .. id, "9:A:" .. id,
+		"1:A:" .. id .. ":1:R:00000", "1:J:" .. id .. ":Ann Rivers", "1:X:" .. id .. ":ended", "1:L:" .. id,
+		"1:S:" .. id .. ":99:1:" .. before, "1:P:" .. id .. ":9:1:1:Mal Rivers", "junk", "1:S:" .. id, "9:A:" .. id,
 	}) do
 		for _, client in ipairs(clients) do
 			server:Send(mallory, "KEEPROLLIN", text, "WHISPER", client.name)
@@ -382,14 +382,25 @@ end)
 
 test("invites respect the setting and the ignore list", function()
 	local server = FakeWoW.NewServer()
-	local clients = Party(server, { "Ann-Stormrage", "Bob-Stormrage", "Cat-Stormrage" })
+	local clients = Party(server, { "Ann Rivers", "Bob Rivers", "Cat Rivers" })
 	clients[2].env.KeepRollinDB.allowInvites = false
-	clients[3].ignored["Ann-Stormrage"] = true
+	clients[3].ignored["Ann Rivers"] = true
 	clients[1].session.Host()
 	clients[1].session.Invite("GROUP")
 	server:Advance(2)
 	equal(next(clients[2].session.invites), nil, "invites turned off")
 	equal(next(clients[3].session.invites), nil, "ignored player")
+end)
+
+test("players who share a first name are told apart", function()
+	local server = FakeWoW.NewServer()
+	local clients = Party(server, { "Ann Rivers", "Ann Stone", "Bob Rivers" })
+	StartGame(server, clients, InviteGroup)
+	equal(State(clients[2]).me, 2, "the second Ann's seat")
+	equal(clients[1].session.PlayerName(2), "Ann Stone", "shared first name")
+	equal(clients[1].session.PlayerName(3), "Bob", "unique first name")
+	PlayToEnd(server, clients)
+	SameGame(clients)
 end)
 
 ---------------------------------------------------------------------------

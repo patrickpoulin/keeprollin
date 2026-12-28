@@ -190,7 +190,7 @@ local function RefreshMenu()
 		button.invite = shown[i]
 		button:SetShown(shown[i] ~= nil)
 		if shown[i] then
-			button:SetText("Join " .. Net.ShortName(shown[i].host) .. "'s game")
+			button:SetText("Join " .. shown[i].host .. "'s game")
 		end
 	end
 end
@@ -268,12 +268,12 @@ end
 
 local function RefreshLobby(session)
 	local hosting = session.mode == "host"
-	local hostName = Net.ShortName(session.host)
+	local hostName = Net.FirstName(session.host)
 	lobby.title:SetText(hosting and "Your game" or hostName .. "'s game")
 	for i, row in ipairs(lobby.players) do
 		local player = session.roster[i]
 		if player then
-			local text = Net.ShortName(player.name)
+			local text = player.name
 			if player.name == session.host then
 				text = text .. "  (host)"
 			elseif player.away then
@@ -517,7 +517,7 @@ local function StatusText(session)
 	elseif session.mode ~= "solo" and Net.IsLockedDown() then
 		return "Paused: the game blocks addon messages during this fight."
 	elseif session.stalled then
-		return Net.ShortName(session.host) .. " isn't answering. Still trying..."
+		return Net.FirstName(session.host) .. " isn't answering. Still trying..."
 	elseif game.turn ~= session.me then
 		local player = session.roster[game.turn]
 		local name = Session.PlayerName(game.turn)
@@ -655,7 +655,7 @@ local function CreateToast()
 end
 
 local function OnInvite(invite)
-	local name = Net.ShortName(invite.host)
+	local name = invite.host
 	Print(name .. " invited you to a dice game. Type /kr to see your invites.")
 	PlaySound(SOUNDKIT.TELL_MESSAGE)
 	-- No pop-ups in the middle of a fight; the invite stays in the menu.

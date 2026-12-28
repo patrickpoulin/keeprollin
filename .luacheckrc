@@ -7,9 +7,9 @@ files["KeepRollin"] = {
 		"SLASH_KEEPROLLIN1", "SLASH_KEEPROLLIN2",
 	},
 	read_globals = {
-		"C_ChatInfo", "C_FriendList", "C_Timer", "CreateFrame", "Enum", "GameTooltip", "GetNormalizedRealmName",
+		"C_ChatInfo", "C_FriendList", "C_Timer", "CreateFrame", "Enum", "GameTooltip",
 		"GetServerTime", "GetTime", "InCombatLockdown", "IsInGroup", "IsInGuild", "IsInRaid",
 		"LE_PARTY_CATEGORY_INSTANCE", "PlaySound", "SOUNDKIT", "UIParent", "UISpecialFrames", "UNKNOWN",
-		"UnitFullName", "issecretvalue", "strjoin", "strtrim", "tContains", "tinsert",
+		"UnitNameUnmodified", "issecretvalue", "strjoin", "strtrim", "tContains", "tinsert",
 	},
 }

@@ -18,33 +18,38 @@ local Result = Enum.SendAddonMessageResult
 
 local queue = {}
 local waiting = false
-local myRealm, myFullName
+local myName
 
--- "Name" or "Name-Realm" to "Name-Realm". Returns nil for text that cannot be a
+-- Forever characters have a first name and a surname ("Ann Rivers"), unique
+-- across the region. That full name is what addon messages arrive from, so it
+-- identifies players everywhere. Returns nil for text that cannot be a
 -- character name, including anything with chat escape codes in it.
-function Net.FullName(name, realm)
-	if type(name) ~= "string" or issecretvalue(name) or name == "" or name:find("[|:,/%c]") then
+function Net.CleanName(name)
+	if type(name) ~= "string" or issecretvalue(name) or name:find("[|:,/%c]") then
 		return nil
 	end
-	if name:find("-", 1, true) then
-		return name
-	end
-	if type(realm) ~= "string" or issecretvalue(realm) or realm == "" then
-		myRealm = myRealm or GetNormalizedRealmName()
-		realm = myRealm
-	end
-	return realm and (name .. "-" .. realm:gsub("[%s%-]", ""))
+	-- Drop a realm, in case the client ever adds one.
+	name = strtrim((name:gsub("%-.*$", ""):gsub("%s+", " ")))
+	return name ~= "" and name or nil
 end
 
 function Net.Me()
-	if not myFullName then
-		myFullName = Net.FullName(UnitFullName("player"))
+	if not myName then
+		-- On Forever the second value is the surname, not the realm.
+		local name, surname = UnitNameUnmodified("player")
+		if issecretvalue(name) or issecretvalue(surname) then
+			return nil
+		end
+		if name and surname and surname ~= "" then
+			name = name .. " " .. surname
+		end
+		myName = Net.CleanName(name)
 	end
-	return myFullName
+	return myName
 end
 
-function Net.ShortName(fullName)
-	return (fullName:gsub("%-.*$", ""))
+function Net.FirstName(name)
+	return (name:gsub(" .*$", ""))
 end
 
 function Net.GroupChannel()
@@ -125,7 +130,7 @@ function Net.OnEvent(prefix, text, channel, sender)
 	if prefix ~= Net.PREFIX or issecretvalue(text) or issecretvalue(sender) then
 		return
 	end
-	sender = Net.FullName(sender)
+	sender = Net.CleanName(sender)
 	-- Group and guild messages are echoed back to whoever sent them.
 	if not sender or sender == Net.Me() then
 		return
