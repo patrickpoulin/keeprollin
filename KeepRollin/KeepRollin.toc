@@ -1,0 +1,16 @@
+## Interface: 16001
+## Title: Keep Rollin'
+## Notes: A five-dice score game to play solo or with your party, raid, guild or a friend.
+## Author: Patrick Poulin
+## Version: 0.1.0
+## Category: Games
+## IconTexture: Interface\AddOns\KeepRollin\Media\Icon
+## SavedVariables: KeepRollinDB
+## AddonCompartmentFunc: KeepRollin_OnAddonCompartmentClick
+
+Rules.lua
+Game.lua
+Net.lua
+Session.lua
+UI.lua
+Core.lua
