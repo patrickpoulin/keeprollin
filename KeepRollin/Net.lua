@@ -33,18 +33,20 @@ function Net.CleanName(name)
 	return name ~= "" and name or nil
 end
 
-function Net.Me()
-	if not myName then
-		-- On Forever the second value is the surname, not the realm.
-		local name, surname = UnitNameUnmodified("player")
-		if issecretvalue(name) or issecretvalue(surname) then
-			return nil
-		end
-		if name and surname and surname ~= "" then
-			name = name .. " " .. surname
-		end
-		myName = Net.CleanName(name)
+function Net.UnitFullName(unit)
+	-- On Forever the second value is the surname, not the realm.
+	local name, surname = UnitNameUnmodified(unit)
+	if issecretvalue(name) or issecretvalue(surname) then
+		return nil
 	end
+	if name and surname and surname ~= "" then
+		name = name .. " " .. surname
+	end
+	return Net.CleanName(name)
+end
+
+function Net.Me()
+	myName = myName or Net.UnitFullName("player")
 	return myName
 end
 
@@ -126,6 +128,39 @@ function Net.Send(route, target, replaces, ...)
 	Flush()
 end
 
+---------------------------------------------------------------------------
+-- Ordinary whispers, for players without the addon. Sent one at a time, because
+-- the server drops chat that comes too fast.
+---------------------------------------------------------------------------
+
+local WHISPER_DELAY = 0.5
+local whispers = {}
+local whispering = false
+
+local function NextWhisper()
+	if not whispers[1] then
+		whispering = false
+		return
+	end
+	whispering = true
+	if not Net.IsLockedDown() then
+		local whisper = table.remove(whispers, 1)
+		C_ChatInfo.SendChatMessage(whisper.text, "WHISPER", nil, whisper.target)
+	end
+	C_Timer.After(WHISPER_DELAY, NextWhisper)
+end
+
+function Net.Whisper(target, text)
+	whispers[#whispers + 1] = { target = target, text = text }
+	if not whispering then
+		NextWhisper()
+	end
+end
+
+function Net.HasWhispersWaiting()
+	return whispers[1] ~= nil
+end
+
 function Net.OnEvent(prefix, text, channel, sender)
 	if prefix ~= Net.PREFIX or issecretvalue(text) or issecretvalue(sender) then
 		return
@@ -138,7 +173,7 @@ function Net.OnEvent(prefix, text, channel, sender)
 	local version, kind, id, rest = text:match("^(%d+):(%a):(%w+):?(.*)$")
 	if version == PROTOCOL then
 		local route = (channel == "WHISPER" or channel == "GUILD") and "WHISPER" or "GROUP"
-		ns.Session.OnMessage(kind, id, rest, sender, route)
+		ns.Session.OnMessage(kind, id, rest, sender, route, channel)
 	end
 end
 

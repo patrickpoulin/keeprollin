@@ -5,7 +5,7 @@
 -- the methods the addon uses, so a typo in a method name fails the tests.
 local FakeWoW = {}
 
-local FILES = { "Rules", "Game", "Net", "Session", "UI", "Core" }
+local FILES = { "Rules", "Game", "Net", "Whisper", "Session", "UI", "Core" }
 local RESULT = {
 	Success = 0, AddonMessageThrottle = 3, NotInGroup = 5, ChannelThrottle = 8,
 	GeneralError = 9, NotInGuild = 10, AddOnMessageLockdown = 11, TargetOffline = 12,
@@ -99,7 +99,7 @@ local Server = {}
 Server.__index = Server
 
 function FakeWoW.NewServer()
-	return setmetatable({ clients = {}, now = 0, mail = {}, sent = 0, drop = nil }, Server)
+	return setmetatable({ clients = {}, people = {}, now = 0, mail = {}, sent = 0, drop = nil }, Server)
 end
 
 local function Tokens(client, now)
@@ -117,6 +117,9 @@ function Server:Send(from, prefix, text, channel, target)
 	local receivers = {}
 	if channel == "WHISPER" then
 		local client = self.clients[target]
+		if not client and self.people[target] and self.people[target].online then
+			return RESULT.Success -- online, but nothing there to read it
+		end
 		if not client or not client.online then
 			return RESULT.TargetOffline
 		end
@@ -144,6 +147,33 @@ function Server:Send(from, prefix, text, channel, target)
 		end
 	end
 	return RESULT.Success
+end
+
+-- Ordinary whispers. People without the addon are plain tables in
+-- `server.people`, with a list of the whispers they `got`.
+function Server:Chat(from, text, channel, _, target)
+	assert(channel == "WHISPER" and #text <= 255 and not text:find("[|%c]"), "illegal whisper: " .. text)
+	assert(not from.lockdown, "whispered during a lockdown")
+	local client, person = self.clients[target], self.people[target]
+	if person and person.online then
+		person.got[#person.got + 1] = text
+	elseif client and client.online then
+		client:Fire("CHAT_MSG_WHISPER", text, from.name)
+	else
+		from:Fire("CHAT_MSG_SYSTEM", ("No player named '%s' is currently playing."):format(target))
+	end
+end
+
+function Server:AddPerson(name)
+	local person = { name = name, online = true, got = {} }
+	self.people[name] = person
+	-- Whispers a client, unless the client is in a lockdown and can't read it.
+	function person.Say(client, text)
+		if not client.lockdown then
+			client:Fire("CHAT_MSG_WHISPER", text, name)
+		end
+	end
+	return person
 end
 
 function Server:Deliver()
@@ -216,7 +246,14 @@ function Client:Login()
 	env.InCombatLockdown = function() return client.combat or false end
 	env.GetTime = function() return server.now end
 	env.GetServerTime = function() return math.floor(server.now) end
-	env.UnitNameUnmodified = function() return client.name:match("^(%S+) (%S+)$") end
+	env.UnitNameUnmodified = function(unit)
+		local name = unit == "target" and client.target or client.name
+		return name:match("^(%S+) (%S+)$")
+	end
+	env.UnitIsPlayer = function() return client.target ~= nil end
+	env.UnitIsUnit = function() return false end
+	env.ERR_CHAT_PLAYER_NOT_FOUND_S = "No player named '%s' is currently playing."
+	env.strcmputf8i = function(a, b) return a:lower() == b:lower() and 0 or 1 end
 	env.IsInGroup = function(category) return not category and client.group ~= nil end
 	env.IsInRaid = function() return false end
 	env.IsInGuild = function() return client.guild ~= nil end
@@ -238,6 +275,7 @@ function Client:Login()
 	env.C_ChatInfo = {
 		RegisterAddonMessagePrefix = function() end,
 		InChatMessagingLockdown = function() return client.lockdown or false end,
+		SendChatMessage = function(...) server:Chat(client, ...) end,
 		SendAddonMessage = function(...) return server:Send(client, ...) end,
 	}
 	env.CreateFrame = function(kind, name, parent, template)

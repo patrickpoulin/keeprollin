@@ -14,9 +14,12 @@
 --   A  player  roll or score     <state number>:R:<kept> or <state number>:C:<category>
 --   R  player  resend please     <host>
 --   L  player  leave
+--   H  player  has the addon     on, or off when they don't take invites
+--
+-- Players without the addon use ordinary whispers instead; see Whisper.lua.
 local _, ns = ...
 
-local Rules, Game, Net = ns.Rules, ns.Game, ns.Net
+local Rules, Game, Net, Whisper = ns.Rules, ns.Game, ns.Net, ns.Whisper
 
 local Session = {}
 ns.Session = Session
@@ -33,7 +36,10 @@ local NAMES_PER_MESSAGE_LENGTH = 200
 --   phase = "joining" | "lobby" | "play" | "over",
 --   id, host, route,                   -- multiplayer
 --   seq, rev,                          -- state and player list numbers
---   roster = { { name, route, away, left } }, -- left: gone after the game ended
+--   roster = {
+--     { name, route = "GROUP" | "WHISPER" | "TEXT", away, left }, -- left: gone after the game ended
+--   },
+--   textInvites = { { name, sent } },  -- players who may not have the addon
 --   removed = { [name] = true },       -- players the host dropped
 --   me,                                -- my index in the roster
 --   kept = { [die] = true },           -- dice I am keeping
@@ -46,6 +52,11 @@ local SendState, SendRoster
 
 local function Changed(event, ...)
 	ns.UI.OnSessionChanged(event, ...)
+end
+
+-- One-off text for the lobby.
+function Session.Notice(text)
+	Changed("notice", text)
 end
 
 local function RollDie()
@@ -69,6 +80,7 @@ local function FindPlayer(session, name)
 		end
 	end
 end
+Session.FindPlayer = FindPlayer
 
 -- A first name, or the full name when two players share a first name.
 function Session.PlayerName(index)
@@ -130,10 +142,12 @@ local function HasLeft(session, index)
 	return session.roster[index].left or (session.game ~= nil and session.game.gone[index]) or false
 end
 
+Session.HasLeft = HasLeft
+
 local function ToPlayers(session, replaces, ...)
 	local groupDone = false
 	for i, player in ipairs(session.roster) do
-		if i ~= session.me and not HasLeft(session, i) then
+		if i ~= session.me and not HasLeft(session, i) and not Whisper.IsGuest(player) then
 			if player.route == "WHISPER" then
 				Net.Send("WHISPER", player.name, replaces, ...)
 			elseif not groupDone then
@@ -171,6 +185,26 @@ local function HostMoved(session, previousTurn)
 	session.seq = session.seq + 1
 	SendState(session)
 	AfterMove(session, previousTurn)
+	Whisper.OnChange(session)
+end
+
+-- Makes a move for another player: "R" with the dice to keep, or "C" with a
+-- category. `onMoved` runs before anybody is told. Returns whether it was legal.
+function Session.MoveFor(session, index, action, value, onMoved)
+	local previousTurn = session.game.turn
+	local moved
+	if action == "R" then
+		moved = Game.Roll(session.game, index, value, RollDie)
+	else
+		moved = Game.Score(session.game, index, value)
+	end
+	if moved then
+		if onMoved then
+			onMoved()
+		end
+		HostMoved(session, previousTurn)
+	end
+	return moved
 end
 
 ---------------------------------------------------------------------------
@@ -205,6 +239,7 @@ function Session.Host()
 		rev = 1,
 		roster = { { name = me } },
 		removed = {},
+		textInvites = {},
 		me = 1,
 		kept = {},
 	}
@@ -229,6 +264,9 @@ function Session.Invite(route, target)
 		session.removed[target] = nil
 	end
 	Net.Send(route, target, "invite", "I", session.id, Game.MAX_PLAYERS)
+	if route == "WHISPER" then
+		Whisper.InviteIfNoAddon(session, target)
+	end
 end
 
 function Session.Begin()
@@ -240,7 +278,9 @@ function Session.Begin()
 	session.game = Game.New(#session.roster)
 	session.game.turn = math.random(1, #session.roster)
 	session.kept = {}
+	session.prompted = nil
 	SendRoster(session)
+	Whisper.OnStart(session)
 	HostMoved(session)
 end
 
@@ -262,6 +302,7 @@ function Session.Rematch()
 	session.phase = "lobby"
 	session.rev = session.rev + 1
 	SendRoster(session)
+	Whisper.OnRematch(session)
 	Changed("lobby")
 end
 
@@ -296,6 +337,7 @@ function Session.Leave()
 	end
 	if session.mode == "host" then
 		ToPlayers(session, nil, "X", session.id, "ended")
+		Whisper.OnClosed(session)
 	elseif session.mode == "client" then
 		Session.ToHost("L")
 	end
@@ -311,7 +353,11 @@ function Session.Drop(index)
 		return
 	end
 	session.removed[player.name] = true
-	Net.Send(player.route, player.name, nil, "X", session.id, "dropped:" .. player.name)
+	if Whisper.IsGuest(player) then
+		Whisper.OnRemoved(player)
+	else
+		Net.Send(player.route, player.name, nil, "X", session.id, "dropped:" .. player.name)
+	end
 	Session.RemovePlayer(session, index)
 end
 
@@ -398,10 +444,11 @@ local function Refuse(id, name, route, reason)
 	Net.Send(route, name, nil, "X", id, reason .. ":" .. name)
 end
 
-function hostHandlers.J(session, name, route)
+-- Gives a player a seat, or their old one back. Returns the reason if it can't.
+function Session.Seat(session, name, route)
 	local index = FindPlayer(session, name)
 	if session.removed[name] then
-		return Refuse(session.id, name, route, "dropped")
+		return "dropped"
 	elseif index then
 		session.roster[index].route = route
 		session.roster[index].left = nil
@@ -410,9 +457,9 @@ function hostHandlers.J(session, name, route)
 			session.seq = session.seq + 1
 		end
 	elseif session.phase ~= "lobby" then
-		return Refuse(session.id, name, route, "started")
+		return "started"
 	elseif #session.roster >= Game.MAX_PLAYERS then
-		return Refuse(session.id, name, route, "full")
+		return "full"
 	else
 		session.roster[#session.roster + 1] = { name = name, route = route }
 		session.rev = session.rev + 1
@@ -420,6 +467,21 @@ function hostHandlers.J(session, name, route)
 	SendRoster(session)
 	SendState(session)
 	Changed("lobby")
+end
+
+function hostHandlers.J(session, name, route)
+	Whisper.ForgetInvite(session, name)
+	local problem = Session.Seat(session, name, route)
+	if problem then
+		Refuse(session.id, name, route, problem)
+	end
+end
+
+function hostHandlers.H(session, name, _, rest)
+	Whisper.ForgetInvite(session, name)
+	if rest == "off" then
+		Session.Notice(name .. " has game invites turned off.")
+	end
 end
 
 function hostHandlers.R(session, name, route)
@@ -445,20 +507,17 @@ function hostHandlers.A(session, name, _, rest)
 	if not index or not seq or session.phase ~= "play" then
 		return
 	end
-	local game = session.game
-	local previousTurn, moved = game.turn, false
+	local moved = false
 	-- A move made against an older state is a repeat of one already handled.
 	if tonumber(seq) == session.seq then
 		if action == "R" then
 			local kept = Game.UnpackKept(value)
-			moved = kept and Game.Roll(game, index, kept, RollDie)
+			moved = kept and Session.MoveFor(session, index, "R", kept)
 		else
-			moved = Game.Score(game, index, tonumber(value))
+			moved = Session.MoveFor(session, index, "C", tonumber(value))
 		end
 	end
-	if moved then
-		HostMoved(session, previousTurn)
-	else
+	if not moved then
 		SendState(session)
 	end
 end
@@ -577,8 +636,15 @@ end
 -- Messages, failures and timers
 ---------------------------------------------------------------------------
 
-local function OnInvite(id, sender, route)
-	if not KeepRollinDB.allowInvites or C_FriendList.IsIgnored(sender) then
+local function OnInvite(id, sender, route, channel)
+	if C_FriendList.IsIgnored(sender) then
+		return
+	end
+	if channel == "WHISPER" then
+		-- Tells the host not to send a written invite as well.
+		Net.Send("WHISPER", sender, nil, "H", id, KeepRollinDB.allowInvites and "on" or "off")
+	end
+	if not KeepRollinDB.allowInvites then
 		return
 	end
 	local session = Session.current
@@ -593,10 +659,10 @@ local function OnInvite(id, sender, route)
 	end
 end
 
-function Session.OnMessage(kind, id, rest, sender, route)
+function Session.OnMessage(kind, id, rest, sender, route, channel)
 	local session = Session.current
 	if kind == "I" then
-		return OnInvite(id, sender, route)
+		return OnInvite(id, sender, route, channel)
 	end
 	if kind == "X" and Session.invites[sender] and Session.invites[sender].id == id
 		and rest:match("^ended$") then
@@ -644,6 +710,7 @@ function Session.OnSendFailed(item, reason)
 		if index then
 			session.roster[index].away = true
 		elseif reason == "offline" then
+			Whisper.ForgetInvite(session, item.target)
 			Changed("notice", item.target .. " is offline or doesn't exist. Check the full name.")
 		end
 	end
@@ -661,6 +728,9 @@ function Session.Tick()
 	end
 
 	local session = Session.current
+	if session and session.mode == "host" then
+		return Whisper.Tick(session)
+	end
 	if not session or session.mode ~= "client" or session.phase == "over" or Net.IsLockedDown() then
 		return
 	end
@@ -714,6 +784,9 @@ function Session.Restore()
 		Session.current = session
 		return Changed("restored")
 	end
+	if session.mode == "host" then
+		session.textInvites = session.textInvites or {} -- saved by 0.1.1
+	end
 	if GetServerTime() - session.savedAt > RESTORE_LIFETIME then
 		return
 	end
@@ -729,6 +802,7 @@ function Session.Restore()
 		if session.mode == "host" then
 			SendRoster(session)
 			SendState(session)
+			Whisper.Prompt(session)
 		else
 			Session.AskAgain(session)
 		end
